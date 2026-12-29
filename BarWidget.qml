@@ -14,6 +14,9 @@ import "Logic.js" as Logic
 BarWidget {
   id: root
   moduleName: "lancefaul.omedia-controls"
+  // Service.qml: keeps the list of this plugin's widgets so only one
+  // (the first, `ipcOwner`) has its IpcHandler enabled.
+  readonly property var service: bar && bar.shell ? bar.shell.serviceFor(moduleName) : null
   // The shell names nothing for screen readers (audit #4): what is playing,
   // and that a press opens the controls.
   Accessible.role: Accessible.Button
@@ -2238,9 +2241,21 @@ BarWidget {
   // `omarchy-shell shell toggle lancefaul.omedia-controls` opens the popup on
   // the focused monitor.
   readonly property bool opened: popupOpen
-  function open() { popupOpen = true }
+  function open() { findAnchor(); popupOpen = true }
   function close() { popupOpen = false }
-  function toggle() { popupOpen = !popupOpen }
+  function toggle() { if (popupOpen) close(); else open() }
+  // An icon dragged elsewhere on the bar is re-parented, which KeyboardPanel's
+  // position watcher misses, so the panel would open where the icon was.
+  // Handing it the icon again measures afresh (not while it's still fading
+  // out: without an icon it has no screen).
+  // anchor:begin
+  property Item panelAnchor: root
+  function findAnchor() {
+    if (popup.visible) return
+    panelAnchor = null
+    panelAnchor = root
+  }
+  // anchor:end
   // Widest the bar title gets before it elides (it scrolls under the pointer),
   // chosen in Settings; 0 is no limit.
   property int titleWidth: 260
@@ -2940,6 +2955,7 @@ BarWidget {
 
   IpcHandler {
     target: root.moduleName
+    enabled: !!root.service && root.service.ipcOwner === root
 
     function playPause(): string { return root.reply(root.focusedInstance().perform("playPause")) }
     function next(): string { return root.reply(root.focusedInstance().perform("next")) }
@@ -3129,8 +3145,25 @@ BarWidget {
     if (registeredBar && registeredBar.registerClickTarget) registeredBar.registerClickTarget(root)
   }
   onBarChanged: syncClickRegistration()
-  Component.onCompleted: syncClickRegistration()
-  Component.onDestruction: if (registeredBar && registeredBar.unregisterClickTarget) registeredBar.unregisterClickTarget(root)
+  // One IpcHandler answers for every bar (Service.qml `ipcWidgets`). The
+  // service is kept here: `service` may already read null while destroyed,
+  // and a widget whose service changes leaves the old one first, so it is
+  // never listed (and owning the target, handler off) where it can't answer.
+  // ipc-join:begin (tests/ipc-owner.sh runs these lines as they are)
+  property var ipcService: null
+  function joinIpc() {
+    if (ipcService && ipcService !== service) ipcService.leaveIpc(root)
+    ipcService = service
+    if (service) service.joinIpc(root)
+  }
+  function leaveIpcService() { if (ipcService) ipcService.leaveIpc(root) }
+  // ipc-join:end
+  onServiceChanged: joinIpc()
+  Component.onCompleted: { syncClickRegistration(); joinIpc() }
+  Component.onDestruction: {
+    leaveIpcService()
+    if (registeredBar && registeredBar.unregisterClickTarget) registeredBar.unregisterClickTarget(root)
+  }
 
   // The bar asks the open popup to close this way when another icon's popup
   // takes over, so the two can hand off without a flicker.
@@ -3220,7 +3253,7 @@ BarWidget {
   // be opened from a hotkey either.
   KeyboardPanel {
     id: popup
-    anchorItem: root
+    anchorItem: root.panelAnchor
     bar: root.bar
     owner: root
     open: root.popupOpen

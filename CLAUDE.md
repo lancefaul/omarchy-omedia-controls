@@ -10,6 +10,8 @@ personal details.
 
 ## Rules
 
+- **The backlog is GitHub project 11** (`lancefaul/omedia-controls` issues): work found, planned or done is an issue there; put `Closes #N` in
+  the commit.
 - **It is live from this checkout** (the plugin folder is a symlink to this repo). Work in a worktree;
   QML needs `omarchy-restart-shell`.
 - **Two repos.** Development happens in the private repo (`origin`). A release copies the tree onto
@@ -29,6 +31,7 @@ personal details.
 - Tests: `python3 -m unittest discover -s tests` and
   `env -u QT_QPA_PLATFORMTHEME QT_QPA_PLATFORM=offscreen /usr/lib/qt6/bin/qmltestrunner -input tests/tst_logic.qml`
   (with the session's `gtk3` platform theme the runner prints nothing; check for a `Totals:` line).
+  Also `tests/ipc-owner.sh` (off-screen; exit 0 and `ALL PASSED`).
   The Python suite includes a one-`id`-per-object check: nothing can load BarWidget.qml outside the shell.
 - **The popup's keyboard**: a focused control gets each key before the catcher. Buttons are `PanelButton`
   (Omarchy's `Button` with `focusable` on and a name), never bare `Button`; a new clickable needs
@@ -37,6 +40,16 @@ personal details.
   instead of play/pause; only Tab keeps focus on a control. The catcher never sees a Tab a focused control
   takes, so every focusable thing sets `root.tabbing` in its own `Keys.onPressed` (EqSlider through `tabbed()`);
   a new one that doesn't sends focus back to the catcher on every Tab.
+- **One IpcHandler for all bars** (2026-12-14): the shell builds `BarWidget.qml` once per monitor, and a second
+  enabled handler logs "another handler is registered". `Service.qml` has that one job: `ipcWidgets` (join order)
+  and `ipcOwner` (first not gone); a widget joins from `onServiceChanged`/`onCompleted`, leaves from
+  `onDestruction` through the service it kept (`ipcService`), and its handler is
+  `enabled: root.service !== null && root.service.ipcOwner === root`. Service.qml holds no media state; the
+  manifest lists kind `service`. Widget with no service (null) owns nothing. A widget whose service changes
+  leaves the old one first; the next owner takes over when the owner's bar is destroyed (Quickshell promotes a
+  refused handler). Commands still go to `focusedInstance()`. `tests/ipc-owner.sh` runs the real `enabled`
+  line and `ipc-join` block in stand-in bars, including the bad interleavings (service drops out and back,
+  owner destroyed); reverting to always-enabled makes it fail.
 - **Never capture from the default source** (2026-10 audit, #5): `spectrum.py` must not start `parec` without a
   monitor target, or it records the microphone.
 - **The visualiser hears one player, at full level** (2026-11-08, the bars barely moved for an app embedding
